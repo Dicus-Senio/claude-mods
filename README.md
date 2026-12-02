@@ -7,7 +7,7 @@ what's happening right now, and where in your files it's happening.
 |---|---|---|
 | [**Task List**](claude-tasks/) (`claude-tasks`) | One to-do list per project, in a pane beside the chat. Claude adds, reads, rewords, ticks and reorders items as you talk; you do the same with a click. | Opens at session start; `/claude-tasks` |
 | [**In Flight**](claude-inflight/) (`claude-inflight`) | A live view of the session's work: each step with an estimate, what's running now, and what's waiting on you, with a pop-up when any session needs you. | Opens at session start (setting); `/claude-inflight` |
-| [**Files**](claude-files/) (`claude-files`) | A multi-root file tree that lights up as Claude reads and writes, with git status per file. | `/claude-files` |
+| [**Files**](claude-files/) (`claude-files`) | A multi-root file tree that lights up as Claude reads and writes, with git status per file. | Opens at session start; `/claude-files` |
 
 Each mod is independent: install one, two or all three.
 
@@ -32,6 +32,52 @@ In a **Claude Code session** (terminal or app):
 ```
 
 Mods load when a session starts, so start a new session (or restart the app) after installing.
+
+## Tab order
+
+The panes open as tabs in the order the mods load, and you can't drag them. Two ways to
+choose the order:
+
+- **When installing:** install the mods in the order you want the tabs, for example the
+  Task List first.
+- **Afterwards, just ask Claude.** Paste this into any session, with your own order:
+
+  ```text
+  Put my claude-mods tabs in this order: Task List, In Flight, Files.
+  Follow "Tab order: instructions for Claude" in the claude-mods README
+  (~/.claude/plugins/marketplaces/claude-mods/README.md, or
+  https://github.com/Dicus-Senio/claude-mods/blob/main/README.md).
+  ```
+
+### Tab order: instructions for Claude
+
+Use these steps when the user asks for a tab order. They change one setting; nothing is
+installed or deleted.
+
+1. **Why the order is what it is.** No mod API sets tab order, and tabs can't be dragged.
+   Each mod opens its pane when a session starts, so tabs appear in **plugin load order**:
+   first any plugins listed in the `CLAUDE_CODE_PLUGIN_DIRS` environment value (in that
+   list's order), then the entries of `enabledPlugins` in `settings.json`, **in the order
+   they appear in the file**. `/plugin install` adds entries in install order.
+2. **Find the entries.** Open the user's `~/.claude/settings.json` (on Windows
+   `%USERPROFILE%\.claude\settings.json`) and find `enabledPlugins`. The mods appear as
+   `"claude-tasks@claude-mods"` (Task List), `"claude-inflight@claude-mods"` (In Flight) and
+   `"claude-files@claude-mods"` (Files). If one isn't there, it was installed for a single
+   project: look in that project's `.claude/settings.json` instead, reorder within that
+   file the same way, and tell the user these steps can't change the order between
+   user-wide and project-only mods.
+3. **Back up first:** copy `settings.json` to `settings.json.bak` beside it.
+4. **Reorder only those keys.** Edit the file as text, moving the `"<name>@claude-mods": …`
+   lines (usually `true`) into the requested order, keeping their values. Change nothing else: keep every other key, value and
+   comma exactly as they were. Then re-read the file and confirm it still parses as JSON
+   and the same entries are present.
+5. **Explain what can't move.** Any plugin loaded through `CLAUDE_CODE_PLUGIN_DIRS`
+   always opens before every `enabledPlugins` entry; to move one of those, reorder that
+   environment value instead (and note it needs a full restart too). A pane that opens
+   later than startup (some mods wait for the window) lands after all of these.
+6. **Tell the user to restart fully** (quit the app, including from the system tray, and
+   reopen it); a plugin reload alone may not re-open the panes in the new order. Then ask
+   them to confirm the tab order. If anything looks wrong, restore `settings.json.bak`.
 
 A mod runs with your own permissions, like any plugin. Every line is in this repo, with no
 network calls and nothing sent anywhere: read it before you install, as you should with any mod.
