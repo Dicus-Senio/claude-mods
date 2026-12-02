@@ -596,6 +596,23 @@ async function poll($: EngineInterface): Promise<void> {
  * a reload while session.start doesn't re-fire, so any hook can start it.
  */
 /**
+ * The mod's own version, read once per load from its plugin.json (the one place
+ * it is set), for the dim line at the bottom of the pane: anyone helping a user
+ * can see at a glance which version they run. '' if it can't be read.
+ */
+let versionLabel: string | undefined
+async function ownVersion($: EngineInterface): Promise<string> {
+  if (versionLabel !== undefined) return versionLabel
+  try {
+    const v = JSON.parse(String(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`))).version
+    versionLabel = typeof v === 'string' && v ? `v${v}` : ''
+  } catch {
+    versionLabel = ''
+  }
+  return versionLabel
+}
+
+/**
  * After a restart or reload a draw can be missed: the desktop window attaches
  * AFTER session.start, so a pane opened then can stay blank until something else
  * redraws it. Redraw this plugin's sites now and again at 3 s and 15 s.
@@ -933,6 +950,7 @@ export const register: Register = (on, options) => {
     // other surface keeps the plain Text lines.
     const Client = 'Client' in ui ? ui.Client : undefined
     await read($, tick) // subscribe: the poll's bump redraws this
+    const version = await ownVersion($)
     const folded = await read($, collapsed)
     const older = await read($, showOld)
     const now = await $.clock.now()
@@ -1072,7 +1090,12 @@ export const register: Register = (on, options) => {
 
     return (
       <Box flexDirection="column">
-        <Text bold>In Flight</Text>
+        {/* Title line: the mod's version right-aligned in dim text on the same line,
+            so it costs no extra space. */}
+        <Box width="100%" justifyContent="space-between">
+          <Text bold>In Flight</Text>
+          {version ? <Text size="footnote" dimColor>{version}</Text> : null}
+        </Box>
         <Text dimColor>This session · time left is its own estimate</Text>
         <Text dimColor>─────────────────────────────</Text>
 

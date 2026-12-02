@@ -86,6 +86,21 @@ function pick(items: Item[], number: unknown, currentText: unknown): number | st
   return n - 1
 }
 
+/* The mod's own version, read once per load from its plugin.json (the one place
+   it is set), for the dim line at the bottom of the pane: anyone helping a user
+   can see at a glance which version they run. '' if it can't be read. */
+let versionLabel: string | undefined
+async function ownVersion($: any): Promise<string> {
+  if (versionLabel !== undefined) return versionLabel
+  try {
+    const v = JSON.parse(String(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`))).version
+    versionLabel = typeof v === 'string' && v ? `v${v}` : ''
+  } catch {
+    versionLabel = ''
+  }
+  return versionLabel
+}
+
 async function load($: any, cwd: string): Promise<Item[]> {
   const raw = await $.store.get(keyFor(cwd))
   return Array.isArray(raw) ? (raw as Item[]) : []
@@ -333,6 +348,7 @@ export const register: Register = on => {
     const { Box, Text, Button } = $.ui.resolve(e)
 
     await read($, redraw) // subscribe so a store write redraws this
+    const version = await ownVersion($)
     const cwd = await $.session.cwd()
     const items = await load($, cwd)
     const open = items.filter(i => !i.done).length
@@ -385,7 +401,12 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column">
-        <Text bold>{project}</Text>
+        {/* Title line: the project on the left, the mod's version right-aligned in
+            dim text on the same line, so it costs no extra space. */}
+        <Box width="100%" justifyContent="space-between">
+          <Text bold>{project}</Text>
+          {version ? <Text size="footnote" dimColor>{version}</Text> : null}
+        </Box>
         <Text dimColor>
           {open} open{items.length - open > 0 ? ` · ${items.length - open} done` : ''}
         </Text>
@@ -408,19 +429,24 @@ export const register: Register = on => {
         {shown.map((item, k) => {
           const n = first + k
           return (
-          <Box marginTop={k === 0 ? 1 : 0} alignItems="flex-start">
+          <Box marginTop={k === 0 ? 1 : 0} width="100%" alignItems="flex-start">
             <Text dimColor>{rowNumber(n, items.length)} </Text>
             <Button plain onPress={() => void toggle(item.id)}>
               {item.done ? '\u2611' : '\u2610'}
             </Button>
-            <Text> </Text>
+            {/* No spacer here: the buttons' own padding is enough between \u2610 and \u25b2\u25bc. */}
             <Button plain dimColor onPress={() => void move(item.id, -1)}>
               {'\u25b2'}
             </Button>
             <Button plain dimColor onPress={() => void move(item.id, 1)}>
               {'\u25bc'}
             </Button>
-            <Text dimColor={item.done}> {item.text} </Text>
+            {/* The text fills the free width, so every row's ✕ sits in one column at
+                the right edge; a long item wraps inside this box and its ✕ stays level
+                with the first line. */}
+            <Box flexGrow={1} flexShrink={1}>
+              <Text dimColor={item.done}> {item.text} </Text>
+            </Box>
             <Button plain dimColor onPress={() => void remove(item.id)}>
               {'\u2715'}
             </Button>

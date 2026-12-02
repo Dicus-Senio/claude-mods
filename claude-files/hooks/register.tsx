@@ -116,6 +116,23 @@ function osName($: EngineInterface): Promise<'linux' | 'darwin' | 'win32'> {
   return platform
 }
 
+/**
+ * The mod's own version, read once per load from its plugin.json (the one place
+ * it is set), for the dim line at the bottom of the pane: anyone helping a user
+ * can see at a glance which version they run. '' if it can't be read.
+ */
+let versionLabel: string | undefined
+async function ownVersion($: EngineInterface): Promise<string> {
+  if (versionLabel !== undefined) return versionLabel
+  try {
+    const v = JSON.parse(String(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`))).version
+    versionLabel = typeof v === 'string' && v ? `v${v}` : ''
+  } catch {
+    versionLabel = ''
+  }
+  return versionLabel
+}
+
 async function cwdOf($: EngineInterface): Promise<string> {
   return posix(await $.session.cwd())
 }
@@ -1243,6 +1260,7 @@ export const register: Register = (on, options) => {
     const unicode = glyphSetting === 'plain' || (glyphSetting === 'auto' && (noNerd || e.surface === 'desktop'))
     const { Box, Text, Button, Input, Client } = $.ui.resolve(e)
     const t = await get($)
+    const version = await ownVersion($)
     const theme: Theme = (await $.state.get(THEME)).value ?? DEFAULT_THEME
     const now = await $.clock.now()
     const live = (await activities($)).filter(a => now - a.at < (a.state === 'running' ? RUNNING_MAX_MS : ACTIVITY_TTL_MS))
@@ -1504,6 +1522,8 @@ export const register: Register = (on, options) => {
             {t.selected && tip('unselect', 'Clear the selection', (
               <Button key="unselect" plain label={unicode ? '⊘' : '\u{f0777}'} onPress={() => void patch($, () => ({ selected: '' }))} />
             ))}
+            {/* The mod's version, dim, at the right end of the title line (no extra space). */}
+            {version ? <Text size="footnote" dimColor>{version}</Text> : null}
             <Text> </Text>
           </Box>
         </Box>

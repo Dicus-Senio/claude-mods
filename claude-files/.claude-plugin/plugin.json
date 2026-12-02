@@ -1,6 +1,6 @@
 {
   "name": "claude-files",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Files: a multi-root file tree beside the chat. Every folder the session touches becomes a top-level root, and files shimmer as Claude reads and writes them. Based on claude-code-filetree v0.2.24 by Kurt Buhler (MIT).",
   "types": "./types/index.d.ts",
   "author": {

@@ -9,7 +9,10 @@ what's happening right now, and where in your files it's happening.
 | [**In Flight**](claude-inflight/) (`claude-inflight`) | A live view of the session's work: each step with an estimate, what's running now, and what's waiting on you, with a pop-up when any session needs you. | Opens at session start (setting); `/claude-inflight` |
 | [**Files**](claude-files/) (`claude-files`) | A multi-root file tree that lights up as Claude reads and writes, with git status per file. | Opens at session start; `/claude-files` |
 
-Each mod is independent: install one, two or all three.
+Each mod is independent: install one, two or all three. Each pane shows its version in
+small text at the right end of its title line (for example `v1.2.0`), which is handy when
+helping someone else. The three mods always share one version number: any release bumps
+all three together.
 
 > **Not made by Anthropic.** These are independent community mods, written by
 > Kurt Dicus. "Claude" and "Claude Code" are Anthropic's names for its products;
