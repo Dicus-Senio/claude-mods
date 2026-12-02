@@ -1,0 +1,19 @@
+{
+  "name": "claude-inflight",
+  "version": "1.1.0",
+  "description": "In Flight: a pane showing what this session is working on and roughly how long is left. Sessions report their work tree with the report tool; the pane opens at session start (setting), /claude-inflight opens it any time, /claude-inflight text prints it.",
+  "author": { "name": "Kurt Dicus" },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "openOnStart": {
+      "type": "string",
+      "title": "Open at start",
+      "description": "on: the In Flight pane opens when a session starts, beside the Task List. off: it opens only when you ask (/claude-inflight, or a button that runs it).",
+      "default": "on",
+      "options": [
+        "on",
+        "off"
+      ]
+    }
+  }
+}

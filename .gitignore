@@ -1,0 +1,5 @@
+# Laid by the Claude Code engine on every load; regenerated, never edited.
+*/.claude-plugin/types/
+node_modules/
+*.out.js
+out.js

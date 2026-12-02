@@ -1,0 +1,35 @@
+{
+  "name": "claude-mods",
+  "owner": {
+    "name": "Kurt Dicus"
+  },
+  "metadata": {
+    "description": "Claude Code mods that keep you oriented while Claude works: a per-project Task List, a live In Flight view of the session's work, and a multi-root Files tree. Independent community mods, not made by Anthropic."
+  },
+  "plugins": [
+    {
+      "name": "claude-tasks",
+      "description": "Task List: one to-do list per project in a pane beside the chat. Claude adds, reads, rewords, ticks and reorders items; you do the same with a click.",
+      "source": "./claude-tasks",
+      "author": { "name": "Kurt Dicus" },
+      "category": "productivity",
+      "homepage": "https://github.com/Dicus-Senio/claude-mods/tree/main/claude-tasks"
+    },
+    {
+      "name": "claude-inflight",
+      "description": "In Flight: a live view of what the session is working on and roughly how long is left, with a pop-up when any session is waiting on you.",
+      "source": "./claude-inflight",
+      "author": { "name": "Kurt Dicus" },
+      "category": "productivity",
+      "homepage": "https://github.com/Dicus-Senio/claude-mods/tree/main/claude-inflight"
+    },
+    {
+      "name": "claude-files",
+      "description": "Files: a multi-root file tree that shimmers as Claude reads and writes, with git status per file. Based on claude-code-filetree by Kurt Buhler (MIT).",
+      "source": "./claude-files",
+      "author": { "name": "Kurt Dicus" },
+      "category": "development",
+      "homepage": "https://github.com/Dicus-Senio/claude-mods/tree/main/claude-files"
+    }
+  ]
+}
