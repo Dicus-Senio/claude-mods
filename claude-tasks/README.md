@@ -37,20 +37,26 @@ MyProject_AI
 
 ## What Claude can do
 
-Six tools, always loaded so Claude knows when to use them:
+Seven tools, always loaded so Claude knows when to use them:
 
 | Tool | Use |
 |---|---|
-| `add` | Adds one item. Used whenever something is agreed, deferred, parked or waiting on you, so nothing lives only in the chat. |
+| `add` | Adds one item. Used whenever something is agreed, deferred, parked or waiting on you, so nothing lives only in the chat. Can also put an item on another project's list (below). |
 | `list` | Reads the list in your order. Used when starting work, choosing what's next, and before adding (no duplicates). |
 | `update` | Rewords an item and/or ticks or reopens it, when you ask. |
 | `remove` | Deletes an item, only when you ask. |
 | `move` | Moves an item to a position ("move 5 above 2"), when you ask. |
 | `swap` | Swaps two items ("swap 2 and 5"), when you ask. |
+| `change_many` | Ticks, reopens, rewords or removes a whole batch in one call, when you ask ("clean up the list"), with a short reply. |
 
 **Safety check:** every change names the row by its number and its current text. If you
 reordered or edited the list since Claude last read it, the change is refused with nothing
 touched, and Claude re-reads first. A stale number can never change the wrong item.
+A batch is all or nothing: if one row no longer matches, none of it is applied.
+
+**Another project's list:** say "put this on the OtherProject list" and Claude adds it there
+from the session you're in. It can only add, never change or remove, and only to a project
+that already has a list, so a misspelt name is refused.
 
 ## How it's keyed
 

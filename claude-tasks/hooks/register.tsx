@@ -1,8 +1,9 @@
 /**
  * Task List: one to-do list per project, in a pane beside the chat.
  *
- * Claude adds, reads, rewords, ticks, removes and reorders items through six
- * tools (add, list, update, remove, move, swap); you do the same in the pane.
+ * Claude adds, reads, rewords, ticks, removes and reorders items through seven
+ * tools (add, list, update, remove, move, swap, change_many); you do the same in
+ * the pane. add can also put an item on another project's list.
  * /claude-tasks opens it; /claude-tasks <text> adds an item.
  *
  * WHY KEYED BY THE WORKING DIRECTORY, NOT BY SESSION
@@ -26,6 +27,7 @@ const UPDATE_TOOL = 'mcp__claude-tasks__update'
 const REMOVE_TOOL = 'mcp__claude-tasks__remove'
 const MOVE_TOOL = 'mcp__claude-tasks__move'
 const SWAP_TOOL = 'mcp__claude-tasks__swap'
+const MANY_TOOL = 'mcp__claude-tasks__change_many'
 
 type Item = { id: string; text: string; done: boolean }
 
@@ -111,6 +113,117 @@ async function save($: any, cwd: string, items: Item[]) {
   await update($, redraw, n => n + 1)
 }
 
+/* SAVES THAT CANNOT LOSE A ROW. The store is one file every session shares, and
+   add can write to a list another open session is changing. hold reads a list with
+   the version it stands at; saveHeld writes only while it still stands there and
+   answers false when someone else saved first, so the caller reads again and
+   retries. An engine without versions answers the plain value: a plain save then. */
+type Held = { items: Item[]; version?: number }
+const TRIES = 25
+const BUSY = 'The list kept changing while this was being saved. Nothing was changed; try again.'
+
+async function hold($: any, cwd: string): Promise<Held> {
+  const raw = await $.store.get(keyFor(cwd), { isVersioned: true })
+  if (raw && !Array.isArray(raw) && typeof raw.version === 'number') {
+    return { items: Array.isArray(raw.value) ? (raw.value as Item[]) : [], version: raw.version }
+  }
+  return { items: Array.isArray(raw) ? (raw as Item[]) : [] }
+}
+
+async function saveHeld($: any, cwd: string, held: Held, items: Item[]): Promise<boolean> {
+  if (held.version === undefined) {
+    await save($, cwd, items)
+    return true
+  }
+  const r = await $.store.set(keyFor(cwd), items, { ifVersion: held.version })
+  if (!r?.isSet) return false
+  await update($, redraw, n => n + 1)
+  return true
+}
+
+/**
+ * The folder of the project named `project`: its folder name, or its full path when
+ * two share a name. Only projects that already have a list count, so a misspelt
+ * name is refused instead of starting a list nobody opens.
+ */
+function findProject(folders: string[], project: string): { cwd: string } | { deny: string } {
+  const flat = (s: string) => s.trim().replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase()
+  const want = flat(project)
+  const hits = folders.filter(f => flat(f) === want || flat(projectOf(f)) === want)
+  if (hits.length === 1) return { cwd: hits[0] as string }
+  if (hits.length > 1) {
+    return { deny: `"${project}" fits ${hits.length} projects; nothing was added. Give the full path of one: ${hits.join(' | ')}` }
+  }
+  const names = [...new Set(folders.map(projectOf))].sort((a, b) => a.localeCompare(b))
+  return {
+    deny:
+      `No Task List for a project called "${project}"; nothing was added. Projects with a list: ${names.join(', ')}. ` +
+      'A project gets its list with the first item added from a session in its own folder.',
+  }
+}
+
+/* change_many names rows by number and text like the single-row tools, but the text
+   may be cut to its beginning (long lists are costly to repeat in full). A cut text
+   counts only at MIN_START+ characters and when no other row starts the same, so it
+   still points at exactly one row. */
+const MIN_START = 20
+const clip = (s: string): string => (s.length > 80 ? `${s.slice(0, 80)}…` : s)
+
+function pickLoose(items: Item[], number: unknown, currentText: unknown): number | string {
+  const n = Number(number)
+  if (!Number.isInteger(n) || n < 1 || n > items.length) return `row ${String(number)}: no such row (the list has ${items.length})`
+  const given = typeof currentText === 'string' ? norm(currentText) : ''
+  const text = norm((items[n - 1] as Item).text)
+  if (given === text) return n - 1
+  if (given.length < MIN_START || !text.startsWith(given)) {
+    return `row ${n}: is now "${clip((items[n - 1] as Item).text)}", not "${clip(String(currentText))}"`
+  }
+  if (items.some((it, k) => k !== n - 1 && norm(it.text).startsWith(given))) {
+    return `row ${n}: another row starts with the same words; give more of its text`
+  }
+  return n - 1
+}
+
+/** Every change applied to one copy of the list, or the reasons none was. */
+function applyMany(items: Item[], changes: any[]): { next: Item[]; summary: string } | { deny: string } {
+  const problems: string[] = []
+  const edits = new Map<number, { remove: boolean; text: string; done?: boolean }>()
+  for (const c of changes) {
+    const i = pickLoose(items, c?.number, c?.currentText)
+    if (typeof i === 'string') {
+      problems.push(i)
+      continue
+    }
+    const text = typeof c.newText === 'string' ? c.newText.trim() : ''
+    const done = typeof c.done === 'boolean' ? (c.done as boolean) : undefined
+    const remove = c.remove === true
+    if (edits.has(i)) problems.push(`row ${i + 1}: named twice`)
+    else if (remove && (text || done !== undefined)) problems.push(`row ${i + 1}: remove can't be combined with newText or done`)
+    else if (!remove && !text && done === undefined) problems.push(`row ${i + 1}: nothing to change (give newText, done or remove)`)
+    else edits.set(i, { remove, text, done })
+  }
+  if (problems.length > 0) {
+    const more = problems.length > 10 ? `\n…and ${problems.length - 10} more` : ''
+    return { deny: `Nothing was changed: ${problems.length} of ${changes.length} changes don't fit the list.\n${problems.slice(0, 10).join('\n')}${more}\nRead it again with list, then send the whole batch again.` }
+  }
+  const all = [...edits.values()]
+  const count = (n: number, what: string) => (n > 0 ? `${n} ${what}` : '')
+  const did = [
+    count(all.filter(e => e.done === true).length, 'ticked off'),
+    count(all.filter(e => e.done === false).length, 'reopened'),
+    count(all.filter(e => e.text).length, 'reworded'),
+    count(all.filter(e => e.remove).length, 'removed'),
+  ].filter(Boolean)
+  const next = items.flatMap((it, k) => {
+    const e = edits.get(k)
+    if (!e) return [it]
+    return e.remove ? [] : [{ ...it, text: e.text || it.text, done: e.done ?? it.done }]
+  })
+  const open = next.filter(i => !i.done).length
+  const moved = next.length < items.length ? ' Rows below a removed one have new numbers: read the list again before changing more.' : ' Row numbers are unchanged.'
+  return { next, summary: `Changed ${edits.size} ${edits.size === 1 ? 'row' : 'rows'}: ${did.join(', ')}. The list now has ${open} open, ${next.length - open} done.${moved}` }
+}
+
 /* After a restart or reload a draw can be missed: the desktop window attaches
    AFTER session.start, so a draw asked for before then is lost, and the pane
    stays blank until something else redraws it. kickRedraw redraws this plugin's
@@ -147,11 +260,16 @@ export const register: Register = on => {
         'parked for later, left outstanding, or is a follow-up only the user can do, so nothing lives only in ' +
         'chat, in CLAUDE.md or in a live-status view (In Flight, if installed, shows current work and is never ' +
         'a to-do list). One item per call; short, imperative, plain business language. Before adding, avoid ' +
-        'duplicates of what you already added this session.',
+        "duplicates of what you already added this session. To put an item on ANOTHER project's list (when the user " +
+        'asks, or the work clearly belongs there), name it in project; that list can only be added to from here.',
       inputSchema: {
         type: 'object',
         properties: {
           text: { type: 'string', description: 'The action item, one short line.' },
+          project: {
+            type: 'string',
+            description: "Only for another project's list: its folder name (or full path). Leave out for the current project.",
+          },
         },
         required: ['text'],
       },
@@ -186,7 +304,7 @@ export const register: Register = on => {
       name: 'update',
       description:
         "Change one item on the user's Task List when they ask: reword it (newText), and/or tick or untick it (done). " +
-        'Name the row by number and its current text from your last list read.',
+        'Name the row by number and its current text from your last list read. For several rows use change_many.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -239,6 +357,39 @@ export const register: Register = on => {
       },
       isDeferred: false,
     })
+    await $.tool.register({
+      name: 'change_many',
+      description:
+        "Change several items on the user's Task List in one call when they ask (a clean-up, ticking off a batch): tick, " +
+        'reopen, reword or remove each. The reply is short (counts, not the list), so use it instead of repeated update ' +
+        'or remove calls. All or nothing: if any row no longer matches, nothing changes. Every number is the row as your ' +
+        'last list read showed it, even when the same call removes rows above it.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          changes: {
+            type: 'array',
+            description: 'One entry per row.',
+            items: {
+              type: 'object',
+              properties: {
+                number: ROW,
+                currentText: {
+                  type: 'string',
+                  description: `That row's current text (a safety check): all of it, or just its first ${MIN_START}+ characters when no other row starts the same.`,
+                },
+                newText: { type: 'string', description: 'The new wording.' },
+                done: { type: 'boolean', description: 'true ticks it off, false reopens it.' },
+                remove: { type: 'boolean', description: 'true deletes the row (not with newText or done).' },
+              },
+              required: ['number', 'currentText'],
+            },
+          },
+        },
+        required: ['changes'],
+      },
+      isDeferred: false,
+    })
 
     void $.ui.open({ id: PANE, title: "Task List" })
     kickRedraw($)
@@ -269,16 +420,46 @@ export const register: Register = on => {
     const text = String((e as any).text ?? '').trim()
     if (!text) return { deny: 'An action item needs some text.' }
 
-    const cwd = await $.session.cwd()
-    const items = await load($, cwd)
-    const item: Item = { id: String(Date.now()), text, done: false }
-    await save($, cwd, [...items, item])
-
-    // A tool result must be text (string or content blocks): a raw object makes
-    // the engine reject the reply AFTER the save has already committed.
-    return {
-      result: `Added: ${text} (${items.filter(i => !i.done).length + 1} open)`,
+    const own = await $.session.cwd()
+    let cwd = own
+    const project = String((e as any).project ?? '').trim()
+    if (project && project.toLowerCase() !== projectOf(own).toLowerCase()) {
+      const folders = (await $.store.keys()).filter(k => k.startsWith('items:')).map(k => k.slice('items:'.length))
+      const found = findProject(folders, project)
+      if ('deny' in found) return found
+      cwd = found.cwd
     }
+
+    for (let t = 0; t < TRIES; t++) {
+      const held = await hold($, cwd)
+      const open = held.items.filter(i => !i.done)
+      // Claude can't see another project's list, so check it for the same item here.
+      if (cwd !== own && open.some(i => norm(i.text) === norm(text))) {
+        return { result: `Already on ${projectOf(cwd)}'s Task List, not added again: ${text} (${open.length} open there)` }
+      }
+      // The row count keeps two items added in the same millisecond apart.
+      const item: Item = { id: `${Date.now()}-${held.items.length}`, text, done: false }
+      if (!(await saveHeld($, cwd, held, [...held.items, item]))) continue
+      // A tool result must be text (string or content blocks): a raw object makes
+      // the engine reject the reply AFTER the save has already committed.
+      return {
+        result: cwd === own ? `Added: ${text} (${open.length + 1} open)` : `Added to ${projectOf(cwd)}'s Task List: ${text} (${open.length + 1} open there)`,
+      }
+    }
+    return { deny: BUSY }
+  })
+
+  on('tool.call', { tool: MANY_TOOL }, async ($, e) => {
+    const changes = (e as any).changes
+    if (!Array.isArray(changes) || changes.length === 0) return { deny: 'Nothing to change: give at least one entry in changes.' }
+    const cwd = await $.session.cwd()
+    for (let t = 0; t < TRIES; t++) {
+      const held = await hold($, cwd)
+      const done = applyMany(held.items, changes)
+      if ('deny' in done) return done
+      if (await saveHeld($, cwd, held, done.next)) return { result: done.summary }
+    }
+    return { deny: BUSY }
   })
 
   on('tool.call', { tool: LIST_TOOL }, async ($, e) => {
