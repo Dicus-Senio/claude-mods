@@ -60,7 +60,7 @@ that already has a list, so a misspelt name is refused.
 
 ## How it's keyed
 
-The list belongs to the **project folder** (the session's working directory), not to the
+The list belongs to the **project folder** (the folder the session is set to, even while Claude steps into a subfolder), not to the
 session. Open a new session in the same folder tomorrow and the same list is there.
 
 ## Make it your one list (optional)

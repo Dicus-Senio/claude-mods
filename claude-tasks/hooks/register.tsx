@@ -6,11 +6,16 @@
  * the pane. add can also put an item on another project's list.
  * /claude-tasks opens it; /claude-tasks <text> adds an item.
  *
- * WHY KEYED BY THE WORKING DIRECTORY, NOT BY SESSION
- * One project per session is the convention, so keying on the working directory
- * means the list follows the PROJECT: resume a session, or open a fresh one in
- * the same folder tomorrow, and the same items are there. A session id would
+ * WHY KEYED BY THE PROJECT FOLDER, NOT BY SESSION
+ * One project per session is the convention, so keying on the session's project
+ * folder means the list follows the PROJECT: resume a session, or open a fresh one
+ * in the same folder tomorrow, and the same items are there. A session id would
  * strand them the moment the session ended.
+ *
+ * WHY $.session.root() AND NOT cwd()
+ * cwd() follows a shell `cd`, so the list switched to an empty one whenever Claude
+ * stepped into a subfolder, and items added there were stranded. root() stays on
+ * the project and moves only when the session itself is moved to another folder.
  *
  * WHY $.store AND NOT $.state
  * $.state survives a hot reload but not a restart. Anything meant to outlive the
@@ -43,7 +48,7 @@ const redraw = atom({ plugin: 'claude-tasks', key: 'redraw' } as const, 0)
 const PAGE_SIZE = 40
 const page = atom({ plugin: 'claude-tasks', key: 'page' } as const, 0)
 
-const keyFor = (cwd: string) => `items:${cwd}`
+const keyFor = (folder: string) => `items:${folder}`
 
 /* A row's number, right-aligned with FIGURE SPACEs (U+2007, digit width, never
    collapsed the way plain spaces are) so 1-9 line up with 10+. */
@@ -52,7 +57,7 @@ const rowNumber = (n: number, total: number): string =>
 
 const norm = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase()
 
-const projectOf = (cwd: string): string => cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd
+const projectOf = (folder: string): string => folder.split(/[\\/]/).filter(Boolean).pop() ?? folder
 
 /** The list as text, numbered by pane position (ticked rows keep their numbers). */
 function listText(items: Item[], project: string, includeDone: boolean): string {
@@ -103,13 +108,13 @@ async function ownVersion($: any): Promise<string> {
   return versionLabel
 }
 
-async function load($: any, cwd: string): Promise<Item[]> {
-  const raw = await $.store.get(keyFor(cwd))
+async function load($: any, folder: string): Promise<Item[]> {
+  const raw = await $.store.get(keyFor(folder))
   return Array.isArray(raw) ? (raw as Item[]) : []
 }
 
-async function save($: any, cwd: string, items: Item[]) {
-  await $.store.set(keyFor(cwd), items)
+async function save($: any, folder: string, items: Item[]) {
+  await $.store.set(keyFor(folder), items)
   await update($, redraw, n => n + 1)
 }
 
@@ -122,20 +127,20 @@ type Held = { items: Item[]; version?: number }
 const TRIES = 25
 const BUSY = 'The list kept changing while this was being saved. Nothing was changed; try again.'
 
-async function hold($: any, cwd: string): Promise<Held> {
-  const raw = await $.store.get(keyFor(cwd), { isVersioned: true })
+async function hold($: any, folder: string): Promise<Held> {
+  const raw = await $.store.get(keyFor(folder), { isVersioned: true })
   if (raw && !Array.isArray(raw) && typeof raw.version === 'number') {
     return { items: Array.isArray(raw.value) ? (raw.value as Item[]) : [], version: raw.version }
   }
   return { items: Array.isArray(raw) ? (raw as Item[]) : [] }
 }
 
-async function saveHeld($: any, cwd: string, held: Held, items: Item[]): Promise<boolean> {
+async function saveHeld($: any, folder: string, held: Held, items: Item[]): Promise<boolean> {
   if (held.version === undefined) {
-    await save($, cwd, items)
+    await save($, folder, items)
     return true
   }
-  const r = await $.store.set(keyFor(cwd), items, { ifVersion: held.version })
+  const r = await $.store.set(keyFor(folder), items, { ifVersion: held.version })
   if (!r?.isSet) return false
   await update($, redraw, n => n + 1)
   return true
@@ -146,11 +151,11 @@ async function saveHeld($: any, cwd: string, held: Held, items: Item[]): Promise
  * two share a name. Only projects that already have a list count, so a misspelt
  * name is refused instead of starting a list nobody opens.
  */
-function findProject(folders: string[], project: string): { cwd: string } | { deny: string } {
+function findProject(folders: string[], project: string): { folder: string } | { deny: string } {
   const flat = (s: string) => s.trim().replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase()
   const want = flat(project)
   const hits = folders.filter(f => flat(f) === want || flat(projectOf(f)) === want)
-  if (hits.length === 1) return { cwd: hits[0] as string }
+  if (hits.length === 1) return { folder: hits[0] as string }
   if (hits.length > 1) {
     return { deny: `"${project}" fits ${hits.length} projects; nothing was added. Give the full path of one: ${hits.join(' | ')}` }
   }
@@ -406,9 +411,9 @@ export const register: Register = on => {
     const text = (e.args ?? '').trim()
     if (!text) return { text: "Task List opened." }
 
-    const cwd = await $.session.cwd()
-    const items = await load($, cwd)
-    await save($, cwd, [...items, { id: String(Date.now()), text, done: false }])
+    const folder = await $.session.root()
+    const items = await load($, folder)
+    await save($, folder, [...items, { id: String(Date.now()), text, done: false }])
 
     return { text: `Added: ${text}` }
   })
@@ -420,30 +425,30 @@ export const register: Register = on => {
     const text = String((e as any).text ?? '').trim()
     if (!text) return { deny: 'An action item needs some text.' }
 
-    const own = await $.session.cwd()
-    let cwd = own
+    const own = await $.session.root()
+    let folder = own
     const project = String((e as any).project ?? '').trim()
     if (project && project.toLowerCase() !== projectOf(own).toLowerCase()) {
       const folders = (await $.store.keys()).filter(k => k.startsWith('items:')).map(k => k.slice('items:'.length))
       const found = findProject(folders, project)
       if ('deny' in found) return found
-      cwd = found.cwd
+      folder = found.folder
     }
 
     for (let t = 0; t < TRIES; t++) {
-      const held = await hold($, cwd)
+      const held = await hold($, folder)
       const open = held.items.filter(i => !i.done)
       // Claude can't see another project's list, so check it for the same item here.
-      if (cwd !== own && open.some(i => norm(i.text) === norm(text))) {
-        return { result: `Already on ${projectOf(cwd)}'s Task List, not added again: ${text} (${open.length} open there)` }
+      if (folder !== own && open.some(i => norm(i.text) === norm(text))) {
+        return { result: `Already on ${projectOf(folder)}'s Task List, not added again: ${text} (${open.length} open there)` }
       }
       // The row count keeps two items added in the same millisecond apart.
       const item: Item = { id: `${Date.now()}-${held.items.length}`, text, done: false }
-      if (!(await saveHeld($, cwd, held, [...held.items, item]))) continue
+      if (!(await saveHeld($, folder, held, [...held.items, item]))) continue
       // A tool result must be text (string or content blocks): a raw object makes
       // the engine reject the reply AFTER the save has already committed.
       return {
-        result: cwd === own ? `Added: ${text} (${open.length + 1} open)` : `Added to ${projectOf(cwd)}'s Task List: ${text} (${open.length + 1} open there)`,
+        result: folder === own ? `Added: ${text} (${open.length + 1} open)` : `Added to ${projectOf(folder)}'s Task List: ${text} (${open.length + 1} open there)`,
       }
     }
     return { deny: BUSY }
@@ -452,26 +457,26 @@ export const register: Register = on => {
   on('tool.call', { tool: MANY_TOOL }, async ($, e) => {
     const changes = (e as any).changes
     if (!Array.isArray(changes) || changes.length === 0) return { deny: 'Nothing to change: give at least one entry in changes.' }
-    const cwd = await $.session.cwd()
+    const folder = await $.session.root()
     for (let t = 0; t < TRIES; t++) {
-      const held = await hold($, cwd)
+      const held = await hold($, folder)
       const done = applyMany(held.items, changes)
       if ('deny' in done) return done
-      if (await saveHeld($, cwd, held, done.next)) return { result: done.summary }
+      if (await saveHeld($, folder, held, done.next)) return { result: done.summary }
     }
     return { deny: BUSY }
   })
 
   on('tool.call', { tool: LIST_TOOL }, async ($, e) => {
-    const cwd = await $.session.cwd()
+    const folder = await $.session.root()
     // A tool result must be text, never a raw object.
-    return { result: listText(await load($, cwd), projectOf(cwd), (e as any).includeDone === true) }
+    return { result: listText(await load($, folder), projectOf(folder), (e as any).includeDone === true) }
   })
 
   on('tool.call', { tool: UPDATE_TOOL }, async ($, e) => {
     const a = e as any
-    const cwd = await $.session.cwd()
-    const items = await load($, cwd)
+    const folder = await $.session.root()
+    const items = await load($, folder)
     const i = pick(items, a.number, a.currentText)
     if (typeof i === 'string') return { deny: i }
     const newText = typeof a.newText === 'string' ? a.newText.trim() : ''
@@ -479,41 +484,41 @@ export const register: Register = on => {
     if (!newText && !hasDone) return { deny: 'Nothing to change: give newText and/or done.' }
     const old = items[i] as Item
     const next = items.map((it, k) => (k === i ? { ...it, text: newText || it.text, done: hasDone ? a.done : it.done } : it))
-    await save($, cwd, next)
+    await save($, folder, next)
     const what = [newText && `reworded to "${newText}"`, hasDone && (a.done ? 'ticked off' : 'reopened')].filter(Boolean).join(' and ')
-    return { result: `Row ${i + 1} ("${old.text}") ${what}.\n\n${listText(next, projectOf(cwd), false)}` }
+    return { result: `Row ${i + 1} ("${old.text}") ${what}.\n\n${listText(next, projectOf(folder), false)}` }
   })
 
   on('tool.call', { tool: REMOVE_TOOL }, async ($, e) => {
     const a = e as any
-    const cwd = await $.session.cwd()
-    const items = await load($, cwd)
+    const folder = await $.session.root()
+    const items = await load($, folder)
     const i = pick(items, a.number, a.currentText)
     if (typeof i === 'string') return { deny: i }
     const old = items[i] as Item
     const next = items.filter((_, k) => k !== i)
-    await save($, cwd, next)
-    return { result: `Removed row ${i + 1}: "${old.text}".\n\n${listText(next, projectOf(cwd), false)}` }
+    await save($, folder, next)
+    return { result: `Removed row ${i + 1}: "${old.text}".\n\n${listText(next, projectOf(folder), false)}` }
   })
 
   on('tool.call', { tool: MOVE_TOOL }, async ($, e) => {
     const a = e as any
-    const cwd = await $.session.cwd()
-    const items = await load($, cwd)
+    const folder = await $.session.root()
+    const items = await load($, folder)
     const i = pick(items, a.number, a.currentText)
     if (typeof i === 'string') return { deny: i }
     const to = Math.min(items.length, Math.max(1, Math.round(Number(a.to)) || 1)) - 1
     const next = [...items]
     const [it] = next.splice(i, 1)
     next.splice(to, 0, it as Item)
-    await save($, cwd, next)
-    return { result: `Moved "${(it as Item).text}" from row ${i + 1} to row ${to + 1}.\n\n${listText(next, projectOf(cwd), false)}` }
+    await save($, folder, next)
+    return { result: `Moved "${(it as Item).text}" from row ${i + 1} to row ${to + 1}.\n\n${listText(next, projectOf(folder), false)}` }
   })
 
   on('tool.call', { tool: SWAP_TOOL }, async ($, e) => {
     const a = e as any
-    const cwd = await $.session.cwd()
-    const items = await load($, cwd)
+    const folder = await $.session.root()
+    const items = await load($, folder)
     const i = pick(items, a.a, a.aText)
     if (typeof i === 'string') return { deny: i }
     const j = pick(items, a.b, a.bText)
@@ -521,8 +526,8 @@ export const register: Register = on => {
     const next = [...items]
     next[i] = items[j] as Item
     next[j] = items[i] as Item
-    await save($, cwd, next)
-    return { result: `Swapped rows ${i + 1} and ${j + 1}.\n\n${listText(next, projectOf(cwd), false)}` }
+    await save($, folder, next)
+    return { result: `Swapped rows ${i + 1} and ${j + 1}.\n\n${listText(next, projectOf(folder), false)}` }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -530,10 +535,10 @@ export const register: Register = on => {
 
     await read($, redraw) // subscribe so a store write redraws this
     const version = await ownVersion($)
-    const cwd = await $.session.cwd()
-    const items = await load($, cwd)
+    const folder = await $.session.root()
+    const items = await load($, folder)
     const open = items.filter(i => !i.done).length
-    const project = cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd
+    const project = folder.split(/[\\/]/).filter(Boolean).pop() ?? folder
     // Paging (see PAGE_SIZE): clamp the saved page to this list's range.
     const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE))
     const pageNow = Math.min(Math.max(0, await read($, page)), pages - 1)
@@ -559,15 +564,15 @@ export const register: Register = on => {
       ) : null
 
     const toggle = async (id: string) => {
-      const list = await load($, cwd)
-      await save($, cwd, list.map(i => (i.id === id ? { ...i, done: !i.done } : i)))
+      const list = await load($, folder)
+      await save($, folder, list.map(i => (i.id === id ? { ...i, done: !i.done } : i)))
     }
     const remove = async (id: string) => {
-      const list = await load($, cwd)
-      await save($, cwd, list.filter(i => i.id !== id))
+      const list = await load($, folder)
+      await save($, folder, list.filter(i => i.id !== id))
     }
     const move = async (id: string, delta: number) => {
-      const list = await load($, cwd)
+      const list = await load($, folder)
       const i = list.findIndex(x => x.id === id)
       const j = i + delta
       if (i < 0 || j < 0 || j >= list.length) return
@@ -577,7 +582,7 @@ export const register: Register = on => {
       if (!a || !b) return
       next[i] = b
       next[j] = a
-      await save($, cwd, next)
+      await save($, folder, next)
     }
 
     return (

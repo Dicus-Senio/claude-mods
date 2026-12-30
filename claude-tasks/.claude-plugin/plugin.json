@@ -1,6 +1,6 @@
 {
   "name": "claude-tasks",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Task List: one to-do list per project, in a pane beside the chat. Claude adds, reads, rewords, ticks, removes and reorders items with seven tools, one of them for a whole batch at once; you do the same in the pane. /claude-tasks opens it.",
   "author": { "name": "Kurt Dicus" },
   "types": "./types/index.d.ts"
